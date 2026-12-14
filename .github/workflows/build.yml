@@ -1,0 +1,62 @@
+# Builds the iPhone app (.ipa, unsigned: SideStore signs it with your Apple ID)
+# and the Mac app (.zip, ad-hoc signed) on GitHub's macOS machines,
+# then publishes both as a GitHub Release you can download on the phone.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build iPhone app (unsigned)
+        run: |
+          xcodebuild -project SylvainLife.xcodeproj -scheme SylvainLife-iOS \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -n 30
+          mkdir -p out/Payload
+          cp -R dd/Build/Products/Release-iphoneos/SylvainLife.app out/Payload/
+          (cd out && zip -qry SylvainLife.ipa Payload && rm -rf Payload)
+
+      - name: Build Mac app
+        run: |
+          xcodebuild -project SylvainLife.xcodeproj -scheme SylvainLife-macOS \
+            -configuration Release -destination 'generic/platform=macOS' \
+            -derivedDataPath dd \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
+            build | tail -n 30
+          ditto -c -k --keepParent "dd/Build/Products/Release/Sylvain Life.app" out/SylvainLife-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SylvainLife-${{ github.run_number }}
+          path: out/*
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Sylvain Life ${{ github.run_number }}
+          make_latest: true
+          files: |
+            out/SylvainLife.ipa
+            out/SylvainLife-macOS.zip
